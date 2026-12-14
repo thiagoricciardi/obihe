@@ -3,6 +3,9 @@
 
 # OBiHe - OpenWrt Image Builder Helper
 
+# Default OpenWrt Mirror
+DEFAULT_MIRROR="https://downloads.openwrt.org"
+
 # Load device file from first argument
 DEVICE="$1"
 #shift
@@ -23,9 +26,6 @@ _my_dir="$( cd "$( [ -z "$BASH_SOURCE" ] && dirname "$0" || dirname "${BASH_SOUR
 # Temporary output
 [ -z "${TMP_OUT}" ] && TMP_OUT="${TMP_DIR}/out"
 
-# Get major version
-MAJOR_VERSION=$(echo $VERSION | cut -d'.' -f1)
-
 # Fix device file (you can use only device file name if the file is in devices directory)
 _devfile="$DEVICE"
 _devdir="$_my_dir"
@@ -34,6 +34,9 @@ if [ -d "$_devfile" ] ; then
 	_devdir="$_devfile"
 	_devfile="$_devfile/config"
 fi
+
+# Set mirror variable
+[ -z "$MIRROR" ] && _MIRROR="$DEFAULT_MIRROR" || _MIRROR="$MIRROR"
 
 # --- Main functions ---
 
@@ -49,8 +52,26 @@ err_exit() {
 isFunction() { type "$@" > /dev/null ; }
 directoryEmpty() { [ -z "$(ls -A "$@")" > /dev/null ] ; }
 toBytes() { echo $(($(echo "$1" | sed 's/E/ << 10 P/i;s/P/ << 10 T/i;s/T/ << 10 G/i;s/G/ << 10 M/i;s/M/ << 10 K/i;s/K/ << 10/i'))) ; }
+getVersion() {
+	if ! command -v jq > /dev/null ; then
+		echo "To use special version you need to install jq."
+		err_exit
+	fi
+	_versions_json="$_MIRROR/.versions.json"
+	wget -qO- "$_versions_json" | jq -r $@
+}
 
 # --- Initial checks ---
+
+# Load version if it has special value
+case "$VERSION" in
+	"latest" | "stable" | "stable_version")	VERSION="$(getVersion '.stable_version')"	; ;;
+	"oldstable" | "oldstable_version")	VERSION="$(getVersion '.oldstable_version')"	; ;;
+	*)	;; # Do nothing
+esac
+
+# Get major version
+MAJOR_VERSION=$(echo $VERSION | cut -d'.' -f1)
 
 # RAM disk size used in compilation (define empty to do not create)
 # defaults to 10G if more than 10G are available
@@ -188,13 +209,12 @@ if [ -n "$BUILD_AFTER" ] ; then
 	fi
 fi
 
-[ -z "$MIRROR" ] && MIRROR="https://downloads.openwrt.org"
 [ "$MAJOR_VERSION" -ge "18" ] && NAME="openwrt" || NAME="lede"
 _EXT=".xz"
 [ "$MAJOR_VERSION" -ge "24" ] && _EXT=".zst"
 _VER="$VERSION-$TARGET-$SUB_TARGET"
 _IMGBLD="$NAME-imagebuilder-$_VER.Linux-x86_64"
-_URL="$MIRROR/releases/$VERSION/targets/$TARGET/$SUB_TARGET/$_IMGBLD.tar$_EXT"
+_URL="$_MIRROR/releases/$VERSION/targets/$TARGET/$SUB_TARGET/$_IMGBLD.tar$_EXT"
 case "$_EXT" in
 	".bz")	_TAROPT="--bzip2"	; ;;
 	".xz")	_TAROPT="--xz"		; ;;
@@ -277,7 +297,7 @@ _BUILD_TIME="$(date -u +'%Y%m%d-%H%M%S-%Z')"
 _BUILD_TIME_ISO="$(date -Is)"
 _BUILD_VER="${_VER}"
 _BUILD_VERSION="${VERSION}"
-_BUILD_MIRROR="${MIRROR}"
+_BUILD_MIRROR="${_MIRROR}"
 _BUILD_COMMAND="$0 $@"
 _BUILD_USER="$(whoami)"
 _BUILD_HOST="$(hostname)"
@@ -310,6 +330,14 @@ cp $_CFG_BKP $_CFG_CFG
 [ -n "$_KERNEL_PARTSIZE" ] && (grep --invert-match CONFIG_TARGET_KERNEL_PARTSIZE $_CFG_CFG > $_CFG_OUT ; mv $_CFG_OUT $_CFG_CFG)
 [ -n "$_ROOTFS_PARTSIZE" ] && (grep --invert-match CONFIG_TARGET_ROOTFS_PARTSIZE $_CFG_CFG > $_CFG_OUT ; mv $_CFG_OUT $_CFG_CFG)
 rm $_CFG_OUT 2> /dev/null
+
+# Configure repositories mirror if necessary
+if [ -n "$MIRROR" ] ; then
+	[ -e "repositories.conf" ] && _repositories="repositories.conf" || _repositories="repositories"
+	[ "$MAJOR_VERSION" -ge "18" ] && _oldmirror="https\?:\/\/downloads.openwrt.org" || _oldmirror="https\?:\/\/downloads.lede-project.org"
+	_newmirror="$(echo $MIRROR | sed 's:[\/&]:\\&:g')"
+	sed -ibkp -e "s/$_oldmirror/$_newmirror/g" $_repositories
+fi
 
 # run pre-build function if exists
 [ -z "$_prebuild" ] || $_prebuild

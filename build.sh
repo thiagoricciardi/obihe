@@ -328,34 +328,37 @@ rm $_CFG_OUT 2> /dev/null
 echo "Making..."
 # make the image
 make clean
-sh -ac "make image $_PROFILE $_FILES $_PACKAGES $_KERNEL_PARTSIZE $_ROOTFS_PARTSIZE"
+if sh -ac "make image $_PROFILE $_FILES $_PACKAGES $_KERNEL_PARTSIZE $_ROOTFS_PARTSIZE" ; then
+	# run post-build function if exists
+	[ -z "$_posbuild" ] || $_posbuild
 
-# run post-build function if exists
-[ -z "$_posbuild" ] || $_posbuild
+	# copy output
+	if directoryEmpty "$TMP_OUT" ; then
+		cp -av bin/targets/$TARGET/$SUB_TARGET/* $OUT_DIR/
+	else
+		cp -av $TMP_OUT/* $OUT_DIR/
+	fi
 
-# copy output
-if directoryEmpty "$TMP_OUT" ; then
-	cp -av bin/targets/$TARGET/$SUB_TARGET/* $OUT_DIR/
+	# do sha256sums in outdir
+	echo "Calculating checksums..."
+	cd $OUT_DIR
+	rm sha256sums 2> /dev/null
+	sha256sum * > sha256sums
 else
-	cp -av $TMP_OUT/* $OUT_DIR/
+	make info
 fi
 
-# do sha256sums in outdir
-echo "Calculating checksums..."
-cd $OUT_DIR
-rm sha256sums 2> /dev/null
-sha256sum * > sha256sums
 cd $_PWD
 
 # clear build dir
-rm -r $TMP_DIR/$_IMGBLD
+rm -rf $TMP_DIR/$_IMGBLD
 if ! directoryEmpty "$TMP_OUT" ; then
-	rm -r $TMP_OUT/*
+	rm -rf $TMP_OUT/*
 fi
 
 # remove other build directories
 rmdir $TMP_OUT
-[ -d "$TMP_DIR/root" ] && rm -r $TMP_DIR/root
+[ -d "$TMP_DIR/root" ] && rm -rf $TMP_DIR/root
 
 # remove RAM disk
 if [ -n "$RAMDISK_SIZE" ]; then
